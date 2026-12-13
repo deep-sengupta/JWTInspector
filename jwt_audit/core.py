@@ -15,9 +15,54 @@ class Finding:
     recommendation: str
 
 
-# Algorithms accepted by default for security analysis. Tokens using an
-# algorithm outside this set are reported so callers can enforce their own
-# policy before accepting the token.
+MAX_TOKEN_BYTES = 65536
+MAX_JSON_DEPTH = 32
+SENSITIVE_KEYS = {
+    "password", "passwd", "secret", "clientsecret", "privatekey",
+    "apikey", "accesstoken", "refreshtoken", "idtoken", "token",
+}
+
+
+def _sensitive_count(value: Any) -> int:
+    if isinstance(value, list):
+        return sum(_sensitive_count(item) for item in value)
+    if not isinstance(value, dict):
+        return 0
+    count = 0
+    for key, item in value.items():
+        name = re.sub("[^a-z0-9]", "", key.lower())
+        if name in SENSITIVE_KEYS or "password" in name:
+            count += 1
+        count += _sensitive_count(item)
+    return count
+
+
+def _check_depth(text: str) -> None:
+    depth = 0
+    quoted = escaped = False
+    for char in text:
+        if escaped:
+            escaped = False
+        elif quoted and char == "\\":
+            escaped = True
+        elif char == '"':
+            quoted = not quoted
+        elif not quoted:
+            if char in "[{":
+                depth += 1
+                if depth > MAX_JSON_DEPTH:
+                    raise ValueError("JSON nesting limit exceeded")
+            elif char in "]}":
+                depth -= 1
+
+
+def _finite_float(value: str) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("Non-finite JSON number")
+    return number
+
+
 DEFAULT_ALLOWED_ALGORITHMS = {
     "hs256",
     "hs384",
@@ -66,8 +111,10 @@ def _parse_json_segment(value: str) -> Any:
     decoded = _decode_segment(value)
     try:
         text = decoded.decode("utf-8")
+        _check_depth(text)
         return json.loads(
             text,
+            parse_float=_finite_float,
             parse_constant=_reject_invalid_json_constant,
             object_pairs_hook=_reject_duplicate_json_key,
         )
@@ -76,6 +123,8 @@ def _parse_json_segment(value: str) -> Any:
 
 
 def decode_jwt(token: str) -> tuple[dict[str, Any], dict[str, Any], str]:
+    if len(token) > MAX_TOKEN_BYTES or not token.isascii():
+        raise ValueError("Expected an ASCII JWT of at most 65536 bytes")
     parts = token.strip().split(".")
     if len(parts) != 3:
         raise ValueError("JWT must contain exactly three segments")
@@ -153,7 +202,7 @@ def analyze_jwt(
             _finding(
                 "HIGH",
                 "Unexpected signing algorithm",
-                f"The token declares {raw_algorithm}, which is outside the configured algorithm allowlist.",
+                "The declared algorithm is outside the configured allowlist.",
                 "Accept only algorithms explicitly approved for the token's trust boundary.",
             )
         )
@@ -162,7 +211,7 @@ def analyze_jwt(
             _finding(
                 "INFO",
                 "HMAC signing algorithm",
-                f"The token declares {raw_algorithm}.",
+                "The token declares an HMAC algorithm.",
                 "Use a high-entropy secret and never reuse it across unrelated trust boundaries.",
             )
         )
@@ -198,12 +247,12 @@ def analyze_jwt(
                 "Validate registered claim types before using them.",
             )
         )
-    elif exp < now:
+    elif exp <= now:
         findings.append(
             _finding(
                 "HIGH",
                 "Expired token",
-                "The exp timestamp is in the past.",
+                "The exp timestamp has been reached.",
                 "Reject expired tokens during validation.",
             )
         )
@@ -293,23 +342,13 @@ def analyze_jwt(
             )
         )
 
-    sensitive = {
-        "password",
-        "passwd",
-        "secret",
-        "client_secret",
-        "private_key",
-        "api_key",
-        "access_token",
-        "refresh_token",
-    }
-    exposed = [str(key) for key in payload if str(key).lower() in sensitive or "password" in str(key).lower()]
+    exposed = _sensitive_count(payload)
     if exposed:
         findings.append(
             _finding(
                 "HIGH",
                 "Sensitive data in claims",
-                f"Potentially sensitive claim names: {', '.join(exposed)}.",
+                f"Potentially sensitive claims detected: {exposed}.",
                 "Never place credentials or reusable secrets in JWT payloads.",
             )
         )
