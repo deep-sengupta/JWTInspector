@@ -1,24 +1,26 @@
 # JWTInspector
 
-JWTInspector is a small, professional Python security tool for analyzing JSON Web Tokens and identifying risky token configurations.
+JWTInspector is a lightweight Python security tool for analyzing JSON Web Tokens (JWTs) and identifying risky token configurations through static inspection.
 
 ## Features
 
 - JWT header and payload decoding
-- Algorithm posture analysis with a configurable allowlist
-- Missing and expired claim detection
+- Configurable signing algorithm allowlist
+- Missing, expired, and invalid claim detection
 - Token lifetime analysis
-- Issuer, audience, subject, issued-at, and not-before claim checks
-- Sensitive-data claim detection
-- JKU and embedded JWK warnings
-- Suspicious `kid` detection
-- Human-readable terminal output
-- JSON output for automation and CI pipelines
-- Python package and CLI entry point
+- Nested sensitive-data detection
+- JKU, embedded JWK, and suspicious `kid` warnings
+- Default sensitive-data redaction
+- Strict input validation and resource limits
+- JSON output and severity-based CI/CD integration
 
 ## Installation
 
+Requires Python 3.10 or later. No third-party runtime dependencies.
+
 ```bash
+git clone https://github.com/deep-sengupta/JWTInspector.git
+cd JWTInspector
 python -m pip install -e .
 ```
 
@@ -26,40 +28,61 @@ python -m pip install -e .
 
 ```bash
 jwtinspector --token 'HEADER.PAYLOAD.SIGNATURE'
-```
-
-```bash
-jwtinspector --token 'HEADER.PAYLOAD.SIGNATURE' --json
-```
-
-```bash
 jwtinspector --file token.txt
+jwtinspector --stdin < token.txt
+jwtinspector --file token.txt --json
+jwtinspector --file token.txt --show-claims
+jwtinspector --file token.txt --allow-alg RS256
+jwtinspector --file token.txt --fail-on HIGH
 ```
 
-## Example
+Run `jwtinspector --help` for all available options.
+
+## Example Output
 
 ```text
 JWTInspector
-================================================
-Algorithm : RS256
-Type      : JWT
-Issuer    : https://issuer.example
-Audience  : api.example
-Subject   : user-123
-
+Unverified token. Signature authenticity has not been checked.
+Allowed algorithms: ["rs256"]
+Header and payload redacted. Use --show-claims to display them.
 [MEDIUM] Long token lifetime
   The token lifetime is approximately 2.0 days.
   Recommendation: Prefer short-lived access tokens and rotate refresh tokens.
 ```
 
-## Algorithm Allowlist
+## Security
 
-The Python API accepts an optional algorithm allowlist through `analyze_jwt(token, allowed_algorithms=...)`. When omitted, a conservative built-in set is used. Passing an explicit empty set means that no signing algorithms are accepted by policy.
+- Maximum token size of 64 KiB
+- Maximum JSON nesting depth of 32 levels
+- Strict Base64URL and JSON validation
+- Duplicate JSON key rejection
+- Header and payload redaction by default
+- Safe terminal output
 
-The CLI keeps the executable name `jwtinspector`; the importable Python package is named `jwt_audit`.
+Prefer `--stdin` when handling sensitive tokens. Use `--show-claims` only in trusted environments.
+
+## CI/CD Integration
+
+```bash
+jwtinspector --stdin --json --fail-on HIGH < token.txt
+```
+
+| Exit Code | Description |
+|---|---|
+| `0` | Inspection completed without triggering the failure threshold |
+| `1` | Findings met or exceeded the configured severity threshold |
+| `2` | Invalid input or arguments |
+
+Supported severity levels are `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, and `INFO`.
+
+## Testing
+
+```bash
+python -m unittest discover -s tests -v
+```
 
 ## Scope
 
-JWTInspector performs static inspection of a JWT. It does not attempt to forge tokens, crack signing secrets, bypass authentication, or exploit a remote target.
+JWTInspector performs static JWT inspection. It does not verify cryptographic signatures or establish token authenticity.
 
-Use it with tokens you are authorized to inspect and avoid placing production credentials in shell history or logs.
+Only inspect tokens you are authorized to analyze. Never use inspection results alone to make authentication or authorization decisions.
